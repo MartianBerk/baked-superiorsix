@@ -282,15 +282,7 @@ class MatchService:
         subround). An empty list clears this day's selections for the
         subround only.
         """
-        if len(selections) > 6:
-            raise MatchSelectionError("must submit at most 6 matches")
-        if len({match_id for match_id, _ in selections}) != len(selections):
-            raise MatchSelectionError("duplicate match id in selections")
-        game_numbers = [game_number for _, game_number in selections]
-        if any(number < 1 or number > 6 for number in game_numbers):
-            raise MatchSelectionError("game_numbers must be between 1 and 6")
-        if len(set(game_numbers)) != len(game_numbers):
-            raise MatchSelectionError("duplicate game_number in selections")
+        _validate_selection_batch(selections)
 
         for existing in await self.available_matches(match_date):
             if existing.subround_id not in (None, subround_id):
@@ -301,7 +293,7 @@ class MatchService:
             existing.subround_id = None
             await self._matches.save(existing)
 
-        claimed = set(game_numbers)
+        claimed = {game_number for _, game_number in selections}
         if claimed:
             for existing in await self.selected_matches_for_subround(subround_id):
                 day = existing.match_date.astimezone(UTC).date()
@@ -328,6 +320,54 @@ class MatchService:
             match = await self._ensure_difficulty_persisted(match)
             updated.append(await self._matches.save(match))
         return sorted(updated, key=lambda match: match.game_number or 0)
+
+    async def replace_subround_selections(
+        self,
+        selections: list[tuple[int, int]],
+        *,
+        subround_id: int,
+    ) -> tuple[list[Match], list[Match]]:
+        """Replace the entire Super Six slate for ``subround_id`` (SS-272).
+
+        Unlike ``replace_day_selections``, this clears by subround membership
+        (not calendar day), so a drop+add swap always persists regardless of
+        which kickoff days the removed and replacement fixtures fall on.
+
+        Returns ``(updated_selected, previous_selected)`` so callers can
+        inherit predictions from removed fixtures onto replacements.
+        """
+        _validate_selection_batch(selections)
+        previous = await self.selected_matches_for_subround(subround_id)
+        keep_ids = {match_id for match_id, _ in selections}
+
+        for existing in previous:
+            if existing.id in keep_ids:
+                continue
+            existing.use_match = False
+            existing.game_number = None
+            existing.subround_id = None
+            await self._matches.save(existing)
+
+        updated: list[Match] = []
+        for match_id, game_number in selections:
+            match = await self.get(match_id)
+            _reject_postponed_selection(match)
+            if (
+                match.use_match
+                and match.subround_id not in (None, subround_id)
+            ):
+                raise MatchSelectionError(
+                    f"Match {match_id} is already selected in another subround."
+                )
+            match.use_match = True
+            match.game_number = game_number
+            match.subround_id = subround_id
+            match = await self._ensure_difficulty_persisted(match)
+            updated.append(await self._matches.save(match))
+        return (
+            sorted(updated, key=lambda match: match.game_number or 0),
+            previous,
+        )
 
     async def display_team(self, team: str) -> str:
         """API-facing team label (xref when mapped)."""
@@ -511,6 +551,19 @@ class MatchService:
                 raise MatchNotFoundError(f"Match '{external_id}' not found.")
             return match
         raise MatchNotFoundError("Match id or external_id is required.")
+
+
+def _validate_selection_batch(selections: list[tuple[int, int]]) -> None:
+    """Shared rules for day-scoped and full-slate selection batches."""
+    if len(selections) > 6:
+        raise MatchSelectionError("must submit at most 6 matches")
+    if len({match_id for match_id, _ in selections}) != len(selections):
+        raise MatchSelectionError("duplicate match id in selections")
+    game_numbers = [game_number for _, game_number in selections]
+    if any(number < 1 or number > 6 for number in game_numbers):
+        raise MatchSelectionError("game_numbers must be between 1 and 6")
+    if len(set(game_numbers)) != len(game_numbers):
+        raise MatchSelectionError("duplicate game_number in selections")
 
 
 def _reject_postponed_selection(match: Match) -> None:

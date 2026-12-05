@@ -128,6 +128,98 @@ class PredictionService:
         prediction.dropped = True
         return await self._predictions.save(prediction)
 
+    async def inherit_slate_swaps(
+        self,
+        *,
+        before: list[Match],
+        after: list[Match],
+    ) -> int:
+        """Copy active picks from removed slate matches onto replacements (SS-272).
+
+        Classic one-for-one swap (drop A, add B) transfers every player's active
+        prediction from A → B. Multi-change edits pair by ``game_number`` when
+        both the removed and added fixtures share a slot.
+        """
+        before_ids = {match.id for match in before if match.id is not None}
+        after_ids = {match.id for match in after if match.id is not None}
+        removed_ids = before_ids - after_ids
+        added_ids = after_ids - before_ids
+        if not removed_ids or not added_ids:
+            return 0
+
+        before_by_id = {match.id: match for match in before if match.id is not None}
+        after_by_gn = {
+            match.game_number: match
+            for match in after
+            if match.id is not None and match.game_number is not None
+        }
+
+        pairs: list[tuple[int, int]] = []
+        if len(removed_ids) == 1 and len(added_ids) == 1:
+            pairs.append((next(iter(removed_ids)), next(iter(added_ids))))
+        else:
+            used_added: set[int] = set()
+            for old_id in sorted(removed_ids):
+                old = before_by_id.get(old_id)
+                if old is None or old.game_number is None:
+                    continue
+                replacement = after_by_gn.get(old.game_number)
+                if replacement is None or replacement.id is None:
+                    continue
+                if replacement.id in used_added or replacement.id not in added_ids:
+                    continue
+                pairs.append((old_id, replacement.id))
+                used_added.add(replacement.id)
+
+        transferred = 0
+        for old_match_id, new_match_id in pairs:
+            transferred += await self._transfer_match_predictions(
+                from_match_id=old_match_id,
+                to_match_id=new_match_id,
+            )
+        return transferred
+
+    async def _transfer_match_predictions(
+        self,
+        *,
+        from_match_id: int,
+        to_match_id: int,
+    ) -> int:
+        """Move active predictions from one match onto another (soft-drop source)."""
+        if from_match_id == to_match_id:
+            return 0
+        round_ = await self._rounds.current_or_none()
+        if round_ is None or round_.id is None:
+            return 0
+        source = await self._predictions.list_active_for_matches(
+            round_id=round_.id,
+            match_ids=[from_match_id],
+        )
+        moved = 0
+        for prediction in source:
+            existing = await self._predictions.get_row(
+                round_id=round_.id,
+                auth_id=prediction.auth_id,
+                match_id=to_match_id,
+            )
+            if existing is not None:
+                existing.prediction = prediction.prediction
+                existing.dropped = False
+                await self._predictions.save(existing)
+            else:
+                await self._predictions.add(
+                    Prediction(
+                        round_id=round_.id,
+                        auth_id=prediction.auth_id,
+                        match_id=to_match_id,
+                        prediction=prediction.prediction,
+                    )
+                )
+            prediction.dropped = True
+            await self._predictions.save(prediction)
+            moved += 1
+        return moved
+
     async def _earliest_kickoff_for_match(self, match: Match) -> datetime:
         """Earliest kickoff among selected fixtures in the match's subround.
 
