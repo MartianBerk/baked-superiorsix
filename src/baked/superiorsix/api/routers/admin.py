@@ -1000,15 +1000,19 @@ async def add_match(
     match_service: Annotated[MatchService, Depends(get_match_service)],
     team_xref: Annotated[TeamXrefService, Depends(get_team_xref_service)],
     subround_service: Annotated[SubroundService, Depends(get_subround_service)],
+    prediction_service: Annotated[PredictionService, Depends(get_prediction_service)],
 ) -> MatchResponse:
     try:
         subround = await subround_service.require_open_for_selection()
         assert subround.id is not None
+        before = await match_service.selected_matches_for_subround(subround.id)
         match = await match_service.select_for_round(
             payload.id,
             payload.game_number,
             subround_id=subround.id,
         )
+        after = await match_service.selected_matches_for_subround(subround.id)
+        await prediction_service.inherit_slate_swaps(before=before, after=after)
     except MatchNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except (MatchSelectionError, SubroundError, RoundNotFoundError) as exc:
@@ -1023,6 +1027,7 @@ async def add_matches(
     match_service: Annotated[MatchService, Depends(get_match_service)],
     team_xref: Annotated[TeamXrefService, Depends(get_team_xref_service)],
     subround_service: Annotated[SubroundService, Depends(get_subround_service)],
+    prediction_service: Annotated[PredictionService, Depends(get_prediction_service)],
     payload: Annotated[list[BulkSelectMatchItem], Body()],
     match_date: Annotated[str | None, Query(alias="matchDate")] = None,
 ) -> MatchesResponse:
@@ -1035,11 +1040,47 @@ async def add_matches(
     try:
         subround = await subround_service.require_open_for_selection()
         assert subround.id is not None
+        before = await match_service.selected_matches_for_subround(subround.id)
         matches = await match_service.replace_day_selections(
             day,
             [(item.id, item.game_number) for item in payload],
             subround_id=subround.id,
         )
+        after = await match_service.selected_matches_for_subround(subround.id)
+        await prediction_service.inherit_slate_swaps(before=before, after=after)
+    except MatchNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except (MatchSelectionError, SubroundError, RoundNotFoundError) as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    display = await load_display(team_xref)
+    return MatchesResponse(
+        matches=[MatchResponse.from_domain(match, display_team=display) for match in matches]
+    )
+
+
+@router.post("/setmatches", response_model=MatchesResponse)
+async def set_matches(
+    _: RequireAdmin,
+    match_service: Annotated[MatchService, Depends(get_match_service)],
+    team_xref: Annotated[TeamXrefService, Depends(get_team_xref_service)],
+    subround_service: Annotated[SubroundService, Depends(get_subround_service)],
+    prediction_service: Annotated[PredictionService, Depends(get_prediction_service)],
+    payload: Annotated[list[BulkSelectMatchItem], Body()],
+) -> MatchesResponse:
+    """Replace the open subround slate in one shot (SS-272).
+
+    Prefer this over day-scoped ``addmatches`` for admin Submit: drops and
+    replacements persist by subround membership, and player predictions on
+    removed fixtures are inherited by the replacements.
+    """
+    try:
+        subround = await subround_service.require_open_for_selection()
+        assert subround.id is not None
+        matches, before = await match_service.replace_subround_selections(
+            [(item.id, item.game_number) for item in payload],
+            subround_id=subround.id,
+        )
+        await prediction_service.inherit_slate_swaps(before=before, after=matches)
     except MatchNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except (MatchSelectionError, SubroundError, RoundNotFoundError) as exc:

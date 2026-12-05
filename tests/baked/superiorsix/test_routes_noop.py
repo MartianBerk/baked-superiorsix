@@ -67,6 +67,7 @@ PROTECTED_IMPLEMENTED = [
     ("GET", "/admin/getmatch", "admin"),
     ("POST", "/admin/addmatch", "admin"),
     ("POST", "/admin/addmatches", "admin"),
+    ("POST", "/admin/setmatches", "admin"),
     ("POST", "/admin/matches/{match_id}/result", "admin"),
     ("GET", "/admin/dropmatch", "admin"),
     ("GET", "/admin/listpredictions", "admin"),
@@ -130,6 +131,15 @@ def _request(client: TestClient, method: str, path: str, headers: dict[str, str]
         )
     if path == "/admin/addpredictions":
         return client.post(path, json=[], headers=headers)
+    if path == "/admin/setmatches":
+        return client.post(path, json=[], headers=headers)
+    if path == "/admin/addmatches":
+        return client.post(
+            path,
+            params={"matchDate": "01-01-2026"},
+            json=[],
+            headers=headers,
+        )
     if path == "/admin/upsertteamxref":
         return client.post(
             path,
