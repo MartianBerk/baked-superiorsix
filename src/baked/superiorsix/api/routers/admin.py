@@ -1033,13 +1033,19 @@ async def list_match_data(
 ) -> MatchDataResponse:
     """Unfinished fixtures per match-extractor league (status is not closed).
 
+    The grid lists only unfinished fixtures whose kickoff UTC date is before
+    today, or today and more than 1.5 hours after kickoff. Collapsed
+    ``min_match_date`` and Sync still use the unfinished minimum date,
+    including future fixtures.
+
     ``GET /admin/listmatches`` cannot serve this: it requires a date range of
     at most 7 days and is not filtered by league or unfinished status.
     """
     display = await load_display(team_xref)
+    now = datetime.now(UTC)
     leagues: list[MatchDataLeagueResponse] = []
     for code in MATCH_DATA_LEAGUE_CODES:
-        matches = await match_service.list_unfinished_for_league_code(code)
+        matches = await match_service.list_shown_match_data_for_league_code(code, now=now)
         # Collapsed date / Sync window matches CLI auto --from
         # (skips POSTPONED and closed CANCELLED / FINISHED).
         min_date = await match_service.min_match_date_for_league_code(code)

@@ -226,7 +226,13 @@ class MatchesResponse(BaseModel):
 
 
 class MatchDataLeagueResponse(BaseModel):
-    """Unfinished fixtures for one match-extractor league."""
+    """Shown unfinished fixtures for one match-extractor league.
+
+    ``matches`` / ``unfinished_count`` are unfinished fixtures whose kickoff
+    UTC date is before today, or today and more than 1.5 hours after kickoff.
+    ``min_match_date`` is still the unfinished minimum date, including future
+    fixtures, matching CLI auto ``--from``.
+    """
 
     code: str
     min_match_date: date | None = None

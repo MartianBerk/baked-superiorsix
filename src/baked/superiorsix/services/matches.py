@@ -28,6 +28,34 @@ from baked.superiorsix.services.team_xref import TeamXrefService
 
 logger = logging.getLogger(__name__)
 
+# Same-day Match Data rows appear only after this much time past kickoff.
+_MATCH_DATA_TODAY_KICKOFF_GRACE = timedelta(hours=1, minutes=30)
+
+
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def is_match_data_shown_kickoff(kickoff: datetime, *, now: datetime | None = None) -> bool:
+    """True when Match Data should list an unfinished fixture.
+
+    Shown when the kickoff UTC date is before today UTC, or the kickoff is
+    today UTC and more than 1.5 hours have passed since kickoff. Later today,
+    or today within 1.5 hours of kickoff, stays hidden. Collapsed date and
+    Sync still use the unfinished minimum date, including future fixtures.
+    """
+    clock = _as_utc(now or datetime.now(UTC))
+    start = _as_utc(kickoff)
+    kickoff_day = start.date()
+    today = clock.date()
+    if kickoff_day < today:
+        return True
+    if kickoff_day > today:
+        return False
+    return clock - start > _MATCH_DATA_TODAY_KICKOFF_GRACE
+
 
 class MatchService:
     def __init__(
@@ -261,6 +289,21 @@ class MatchService:
     async def list_unfinished_for_league_code(self, league_code: str) -> list[Match]:
         """League fixtures whose status is not closed, kickoff ascending."""
         return await self._matches.list_unfinished_for_league_code(league_code)
+
+    async def list_shown_match_data_for_league_code(
+        self,
+        league_code: str,
+        *,
+        now: datetime | None = None,
+    ) -> list[Match]:
+        """Unfinished Match Data rows whose kickoff is already in the past window."""
+        matches = await self.list_unfinished_for_league_code(league_code)
+        clock = now or datetime.now(UTC)
+        return [
+            match
+            for match in matches
+            if is_match_data_shown_kickoff(match.match_date, now=clock)
+        ]
 
     async def min_match_date_for_league_code(self, league_code: str) -> date | None:
         """Earliest actionable kickoff date (not closed or POSTPONED) for CLI --from."""
