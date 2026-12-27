@@ -14,7 +14,7 @@ _FOOTBALL_DATA_STATUS = {
     "AWARDED": MatchStatus.FINISHED,
     "POSTPONED": MatchStatus.POSTPONED,
     "SUSPENDED": MatchStatus.POSTPONED,
-    "CANCELLED": MatchStatus.POSTPONED,
+    "CANCELLED": MatchStatus.CANCELLED,
 }
 
 _GOAL_API_STATUS = {
@@ -26,7 +26,7 @@ _GOAL_API_STATUS = {
     "AFTER_PEN": MatchStatus.FINISHED,
     "AWARDED": MatchStatus.FINISHED,
     "POSTPONED": MatchStatus.POSTPONED,
-    "CANCELLED": MatchStatus.POSTPONED,
+    "CANCELLED": MatchStatus.CANCELLED,
     "ABANDONED": MatchStatus.POSTPONED,
     "SUSPENDED": MatchStatus.POSTPONED,
 }

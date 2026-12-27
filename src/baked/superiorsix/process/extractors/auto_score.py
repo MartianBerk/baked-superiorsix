@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from time import sleep
 
+from baked.superiorsix.domain.match_status import is_closed_status
 from baked.superiorsix.domain.models import Match, MatchStatus
 from baked.superiorsix.process.extractors.connectors.base import JsonHttpClient
 from baked.superiorsix.process.extractors.match import MatchExtractor
@@ -57,7 +58,7 @@ def decide_pull(
     """Decide whether a fixture should trigger a live score API request.
 
     Rules (UTC-aware ``match_date`` / ``last_updated``):
-    - Finished / postponed → skip.
+    - Closed (finished / cancelled) / postponed → skip.
     - Before ``match_date + active_offset`` → skip. ``active_offset`` is signed
       relative to kickoff (positive = after, negative = before); default
       ``+2 minutes``.
@@ -69,7 +70,7 @@ def decide_pull(
     kickoff = _as_utc(match_date)
     updated = _as_utc(last_updated) if last_updated is not None else None
 
-    if status in {MatchStatus.FINISHED, MatchStatus.POSTPONED}:
+    if is_closed_status(status) or status == MatchStatus.POSTPONED:
         return PullDecision(False, "terminal")
 
     if now < kickoff + active_offset:

@@ -10,6 +10,7 @@ class MatchStatus(StrEnum):
     IN_PLAY = "IN PLAY"
     HALF_TIME = "HALF TIME"
     FINISHED = "FINISHED"
+    CANCELLED = "CANCELLED"
 
 
 class TeamResult(StrEnum):

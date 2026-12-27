@@ -6,6 +6,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from baked.superiorsix.db.models import LeagueRecord, MatchRecord
+from baked.superiorsix.domain.match_status import CLOSED_MATCH_STATUSES
 from baked.superiorsix.domain.models import Match, MatchStatus
 
 
@@ -173,26 +174,31 @@ class SqlAlchemyMatchRepository:
         return _rows_to_domain(result.all())
 
     async def list_unfinished_for_league_code(self, league_code: str) -> list[Match]:
-        """Fixtures whose status is not FINISHED, kickoff ascending."""
+        """Fixtures whose status is not closed (FINISHED or CANCELLED), kickoff ascending."""
         result = await self._session.execute(
             _match_with_league_select()
             .where(
                 LeagueRecord.code == league_code,
-                MatchRecord.status != MatchStatus.FINISHED,
+                MatchRecord.status.not_in(tuple(CLOSED_MATCH_STATUSES)),
             )
             .order_by(MatchRecord.match_date, MatchRecord.id)
         )
         return _rows_to_domain(result.all())
 
     async def min_match_date_for_league_code(self, league_code: str) -> date | None:
-        """Earliest kickoff among actionable fixtures (not FINISHED or POSTPONED) for relative --from."""
+        """Earliest kickoff among actionable fixtures for relative --from.
+
+        Skips closed matches (FINISHED, CANCELLED) and POSTPONED.
+        """
         result = await self._session.scalar(
             select(func.min(MatchRecord.match_date))
             .select_from(MatchRecord)
             .join(LeagueRecord, MatchRecord.league_id == LeagueRecord.id)
             .where(
                 LeagueRecord.code == league_code,
-                MatchRecord.status.not_in((MatchStatus.FINISHED, MatchStatus.POSTPONED)),
+                MatchRecord.status.not_in(
+                    (*CLOSED_MATCH_STATUSES, MatchStatus.POSTPONED)
+                ),
             )
         )
         if result is None:

@@ -12,6 +12,7 @@ from enum import StrEnum
 from zoneinfo import ZoneInfo
 
 from baked.superiorsix.domain.exceptions import MatchSelectionError, SubroundError
+from baked.superiorsix.domain.match_status import is_closed_status
 from baked.superiorsix.domain.models import Match, MatchDifficultyScore, MatchStatus, Subround
 from baked.superiorsix.services.gameday import prediction_is_correct
 from baked.superiorsix.services.matches import MatchService
@@ -256,7 +257,11 @@ def select_six_hierarchy_then_difficulty(
 
 
 def _eligible(match: Match) -> bool:
-    return match.status != MatchStatus.POSTPONED and not match.use_match
+    return (
+        match.status != MatchStatus.POSTPONED
+        and match.status != MatchStatus.CANCELLED
+        and not match.use_match
+    )
 
 
 class AutopickService:
@@ -302,7 +307,7 @@ class AutopickService:
                 previous.subround.id
             )
             if not previous_matches or not all(
-                match.status == MatchStatus.FINISHED for match in previous_matches
+                is_closed_status(match.status) for match in previous_matches
             ):
                 return AutopickResult.noop(AutopickReason.PREVIOUS_SUBROUND_NOT_CLOSED)
 

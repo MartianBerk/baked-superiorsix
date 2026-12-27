@@ -102,7 +102,7 @@ def resolve_match_extractor_date_range(
     """Resolve inclusive UTC date bounds for the match extractor.
 
     Returns ``(date_from, date_to, used_today_fallback)`` where the fallback flag
-    is set when ``date_from`` was omitted and no actionable (non-finished, non-postponed)
+    is set when ``date_from`` was omitted and no actionable (non-closed, non-postponed)
     matches exist for the league. When ``date_from`` is omitted, the anchor is the
     earliest actionable ``match_date`` in the DB for the league (not the latest).
     """
@@ -384,7 +384,7 @@ def match_main(argv: list[str] | None = None) -> None:
         metavar="YYYY-MM-DD",
         help=(
             "Inclusive start date (UTC). When omitted (and not --live), defaults to "
-            "the earliest match_date among actionable fixtures (not finished or postponed) "
+            "the earliest match_date among actionable fixtures (not closed or postponed) "
             "for this league in the DB, or today UTC with a warning if none."
         ),
     )
