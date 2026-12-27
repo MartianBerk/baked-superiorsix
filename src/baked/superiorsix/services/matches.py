@@ -7,7 +7,11 @@ from baked.superiorsix.domain.exceptions import (
     MatchOverrideError,
     MatchSelectionError,
 )
-from baked.superiorsix.domain.match_status import coalesce_forward_status, is_status_regression
+from baked.superiorsix.domain.match_status import (
+    coalesce_forward_status,
+    is_closed_status,
+    is_status_regression,
+)
 from baked.superiorsix.domain.models import (
     LeagueTableEntry,
     Match,
@@ -223,13 +227,27 @@ class MatchService:
         if home_score < 0 or away_score < 0:
             raise MatchOverrideError("Scores must be non-negative.")
         match = await self.get(match_id)
-        if match.status == MatchStatus.FINISHED:
-            raise MatchOverrideError("Match is already FINISHED.")
+        if is_closed_status(match.status):
+            raise MatchOverrideError(f"Match is already {match.status}.")
         return await self.apply_score_update(
             match_id=match_id,
             status=MatchStatus.FINISHED,
             home_score=home_score,
             away_score=away_score,
+        )
+
+    async def cancel_unfinished_match(self, match_id: int) -> Match:
+        """Admin Match Data: mark an unfinished fixture ``CANCELLED``.
+
+        ``CANCELLED`` is a closing status like ``FINISHED``. Already-closed
+        matches are rejected. Status stays forward-only. Scores are left as-is.
+        """
+        match = await self.get(match_id)
+        if is_closed_status(match.status):
+            raise MatchOverrideError(f"Match is already {match.status}.")
+        return await self.apply_score_update(
+            match_id=match_id,
+            status=MatchStatus.CANCELLED,
         )
 
     async def list_in_range(self, *, start: datetime, end: datetime) -> list[Match]:
@@ -241,11 +259,11 @@ class MatchService:
         )
 
     async def list_unfinished_for_league_code(self, league_code: str) -> list[Match]:
-        """League fixtures whose status is not FINISHED, kickoff ascending."""
+        """League fixtures whose status is not closed, kickoff ascending."""
         return await self._matches.list_unfinished_for_league_code(league_code)
 
     async def min_match_date_for_league_code(self, league_code: str) -> date | None:
-        """Earliest actionable kickoff date (not FINISHED or POSTPONED) for CLI --from."""
+        """Earliest actionable kickoff date (not closed or POSTPONED) for CLI --from."""
         return await self._matches.min_match_date_for_league_code(league_code)
 
     async def select_for_round(
@@ -600,11 +618,15 @@ def _validate_selection_batch(selections: list[tuple[int, int]]) -> None:
 
 
 def _reject_postponed_selection(match: Match) -> None:
-    """Block postponed fixtures from Super Six slate selection."""
+    """Block postponed or cancelled fixtures from Super Six slate selection."""
+    match_id = match.id if match.id is not None else "?"
     if match.status == MatchStatus.POSTPONED:
-        match_id = match.id if match.id is not None else "?"
         raise MatchSelectionError(
             f"Match {match_id} is postponed and cannot be selected."
+        )
+    if match.status == MatchStatus.CANCELLED:
+        raise MatchSelectionError(
+            f"Match {match_id} is cancelled and cannot be selected."
         )
 
 

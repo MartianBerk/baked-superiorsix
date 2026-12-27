@@ -283,6 +283,8 @@ def prize_pot_pence(*, buy_in_pence: int, n_players: int, round_number: int) -> 
 
 
 def prediction_is_correct(match: Match, prediction: str) -> bool:
+    if match.status == MatchStatus.CANCELLED:
+        return False
     if match.home_score is None or match.away_score is None:
         return False
     if match.home_score > match.away_score:

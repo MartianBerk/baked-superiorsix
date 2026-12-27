@@ -1031,7 +1031,7 @@ async def list_match_data(
     match_service: Annotated[MatchService, Depends(get_match_service)],
     team_xref: Annotated[TeamXrefService, Depends(get_team_xref_service)],
 ) -> MatchDataResponse:
-    """Unfinished fixtures per match-extractor league (status is not FINISHED).
+    """Unfinished fixtures per match-extractor league (status is not closed).
 
     ``GET /admin/listmatches`` cannot serve this: it requires a date range of
     at most 7 days and is not filtered by league or unfinished status.
@@ -1040,7 +1040,8 @@ async def list_match_data(
     leagues: list[MatchDataLeagueResponse] = []
     for code in MATCH_DATA_LEAGUE_CODES:
         matches = await match_service.list_unfinished_for_league_code(code)
-        # Collapsed date / Sync window matches CLI auto --from (skips POSTPONED).
+        # Collapsed date / Sync window matches CLI auto --from
+        # (skips POSTPONED and closed CANCELLED / FINISHED).
         min_date = await match_service.min_match_date_for_league_code(code)
         leagues.append(
             MatchDataLeagueResponse(
@@ -1128,7 +1129,7 @@ async def finish_match_data_match(
     Reuses the same score write as ``POST /admin/matches/{id}/result``, but
     that Matches-admin override is gated to kickoff+2h. Match Data lists
     unfinished fixtures that may still be inside that window, so this path
-    does not apply the 2h restriction. Already FINISHED → 400.
+    does not apply the 2h restriction. Already closed → 400.
     """
     try:
         match = await match_service.finish_unfinished_match(
@@ -1136,6 +1137,28 @@ async def finish_match_data_match(
             home_score=payload.home_score,
             away_score=payload.away_score,
         )
+    except MatchNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except MatchOverrideError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    display = await load_display(team_xref)
+    return MatchResponse.from_domain(match, display_team=display)
+
+
+@router.post("/matchdata/matches/{match_id}/cancel", response_model=MatchResponse)
+async def cancel_match_data_match(
+    _: RequireAdmin,
+    match_id: int,
+    match_service: Annotated[MatchService, Depends(get_match_service)],
+    team_xref: Annotated[TeamXrefService, Depends(get_team_xref_service)],
+) -> MatchResponse:
+    """Admin Match Data: cancel one unfinished fixture.
+
+    Sets status ``CANCELLED``, a closing status like ``FINISHED``. No existing
+    endpoint sets this status, so this route is new. Already closed → 400.
+    """
+    try:
+        match = await match_service.cancel_unfinished_match(match_id)
     except MatchNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except MatchOverrideError as exc:
