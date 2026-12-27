@@ -225,6 +225,39 @@ class MatchesResponse(BaseModel):
     matches: list[MatchResponse]
 
 
+class MatchDataLeagueResponse(BaseModel):
+    """Unfinished fixtures for one match-extractor league."""
+
+    code: str
+    min_match_date: date | None = None
+    unfinished_count: int
+    matches: list[MatchResponse]
+
+
+class MatchDataResponse(BaseModel):
+    leagues: list[MatchDataLeagueResponse]
+
+
+class MatchDataSyncRequest(BaseModel):
+    league: str = Field(min_length=1, max_length=16)
+
+
+class MatchDataSyncResponse(BaseModel):
+    """CLI-equivalent window used for one league sync (UTC dates, inclusive)."""
+
+    league: str
+    date_from: date
+    days_ahead: int
+    date_to: date
+    live: bool = False
+    count: int
+
+
+class MatchDataFinishRoundResponse(BaseModel):
+    live: bool
+    leagues: list[MatchDataSyncResponse]
+
+
 class AddPredictionRequest(BaseModel):
     game_id: int
     prediction: str

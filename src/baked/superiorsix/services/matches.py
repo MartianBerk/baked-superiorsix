@@ -215,6 +215,10 @@ class MatchService:
             key=lambda match: (match.match_date, match.game_number or 0, match.id or 0),
         )
 
+    async def list_unfinished_for_league_code(self, league_code: str) -> list[Match]:
+        """League fixtures whose status is not FINISHED, kickoff ascending."""
+        return await self._matches.list_unfinished_for_league_code(league_code)
+
     async def select_for_round(
         self,
         match_id: int,

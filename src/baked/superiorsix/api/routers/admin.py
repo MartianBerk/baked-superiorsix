@@ -4,10 +4,12 @@ Match-day / round / roster ops require superiorsix ``admin``.
 Roster display resolves via baked-user by auth ``sub`` (no local permissions model).
 """
 
+from datetime import UTC, date, datetime
 from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from baked.superiorsix.api.dates import parse_legacy_date
 from baked.superiorsix.api.deps import (
@@ -15,7 +17,9 @@ from baked.superiorsix.api.deps import (
     get_auth_admin,
     get_autopick_service,
     get_bearer_token,
+    get_db_session,
     get_euros_service,
+    get_gameday_service,
     get_league_service,
     get_match_service,
     get_prediction_service,
@@ -55,6 +59,11 @@ from baked.superiorsix.api.schemas import (
     InvitePlayerResponse,
     LeagueResponse,
     LeaguesResponse,
+    MatchDataFinishRoundResponse,
+    MatchDataLeagueResponse,
+    MatchDataResponse,
+    MatchDataSyncRequest,
+    MatchDataSyncResponse,
     MatchesResponse,
     MatchResponse,
     OpenEurosTournamentRequest,
@@ -76,10 +85,12 @@ from baked.superiorsix.api.schemas import (
 from baked.superiorsix.api.team_names import load_display
 from baked.superiorsix.clients.auth_admin import AuthAdminGateway
 from baked.superiorsix.clients.user_profiles import UserProfileGateway
+from baked.superiorsix.core.config import get_settings
 from baked.superiorsix.domain.exceptions import (
     AuthAdminError,
     EurosTournamentError,
     EurosTournamentNotFoundError,
+    LeagueNotFoundError,
     MatchNotFoundError,
     MatchOverrideError,
     MatchSelectionError,
@@ -91,10 +102,16 @@ from baked.superiorsix.domain.exceptions import (
     SubroundError,
     SubroundNotFoundError,
 )
-from baked.superiorsix.domain.models import Match, Prediction, TeamXref
+from baked.superiorsix.domain.models import Match, MatchStatus, Prediction, TeamXref
 from baked.superiorsix.noop import noop
+from baked.superiorsix.process.extractors.cli import (
+    MATCH_DATA_LEAGUE_CODES,
+    match_data_sync_days_ahead,
+    run_match_extractor_on_session,
+)
 from baked.superiorsix.services.autopick import AutopickService
 from baked.superiorsix.services.euros import EurosService
+from baked.superiorsix.services.gameday import GamedayService
 from baked.superiorsix.services.leagues import LeagueService
 from baked.superiorsix.services.matches import MatchService, day_bounds
 from baked.superiorsix.services.predictions import PredictionService
@@ -943,6 +960,164 @@ async def list_matches(
             for match in matches
         ]
     )
+
+
+_LIVE_MATCH_STATUSES = frozenset({MatchStatus.IN_PLAY, MatchStatus.HALF_TIME})
+
+
+def _utc_date(value: datetime) -> date:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC).date()
+    return value.astimezone(UTC).date()
+
+
+async def _sync_league_match_data(
+    *,
+    league_code: str,
+    match_service: MatchService,
+    session: AsyncSession,
+) -> MatchDataSyncResponse:
+    """Run the normal (non-live) match extractor for one league.
+
+    ``--from`` is the UTC date of the earliest unfinished fixture in that league.
+    ``--days-ahead`` is the inclusive span from that date through today UTC
+    (0 when the min date is after today). Always ``live=False`` so provider
+    date-range feeds can move status to FINISHED.
+    """
+    code = league_code.strip().upper()
+    if code not in MATCH_DATA_LEAGUE_CODES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"unsupported league {league_code!r}",
+        )
+    unfinished = await match_service.list_unfinished_for_league_code(code)
+    if not unfinished:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"no unfinished matches for league {code}",
+        )
+    date_from = min(_utc_date(match.match_date) for match in unfinished)
+    today_utc = datetime.now(UTC).date()
+    days_ahead = match_data_sync_days_ahead(date_from=date_from, today_utc=today_utc)
+    try:
+        result = await run_match_extractor_on_session(
+            session,
+            get_settings(),
+            league_code=code,
+            date_from=date_from,
+            date_to=None,
+            days_ahead=days_ahead,
+            live=False,
+        )
+    except LeagueNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+    if result.exit_code != 0 or result.date_from is None or result.date_to is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=result.error or "match extractor failed",
+        )
+    return MatchDataSyncResponse(
+        league=code,
+        date_from=result.date_from,
+        days_ahead=days_ahead,
+        date_to=result.date_to,
+        live=False,
+        count=result.count,
+    )
+
+
+@router.get("/matchdata", response_model=MatchDataResponse)
+async def list_match_data(
+    _: RequireAdmin,
+    match_service: Annotated[MatchService, Depends(get_match_service)],
+    team_xref: Annotated[TeamXrefService, Depends(get_team_xref_service)],
+) -> MatchDataResponse:
+    """Unfinished fixtures per match-extractor league (status is not FINISHED).
+
+    ``GET /admin/listmatches`` cannot serve this: it requires a date range of
+    at most 7 days and is not filtered by league or unfinished status.
+    """
+    display = await load_display(team_xref)
+    leagues: list[MatchDataLeagueResponse] = []
+    for code in MATCH_DATA_LEAGUE_CODES:
+        matches = await match_service.list_unfinished_for_league_code(code)
+        min_date = None if not matches else min(_utc_date(match.match_date) for match in matches)
+        leagues.append(
+            MatchDataLeagueResponse(
+                code=code,
+                min_match_date=min_date,
+                unfinished_count=len(matches),
+                matches=[
+                    MatchResponse.from_domain(match, display_team=display) for match in matches
+                ],
+            )
+        )
+    return MatchDataResponse(leagues=leagues)
+
+
+@router.post("/matchdata/sync", response_model=MatchDataSyncResponse)
+async def sync_match_data(
+    _: RequireAdmin,
+    payload: MatchDataSyncRequest,
+    match_service: Annotated[MatchService, Depends(get_match_service)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> MatchDataSyncResponse:
+    """Admin sync: same CLI match extractor path, not a reimplementation."""
+    return await _sync_league_match_data(
+        league_code=payload.league,
+        match_service=match_service,
+        session=session,
+    )
+
+
+@router.post("/matchdata/finishround", response_model=MatchDataFinishRoundResponse)
+async def finish_round_match_data(
+    _: RequireAdmin,
+    match_service: Annotated[MatchService, Depends(get_match_service)],
+    gameday: Annotated[GamedayService, Depends(get_gameday_service)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> MatchDataFinishRoundResponse:
+    """Extract live-mode leagues with the normal match extractor (not ``--live``).
+
+    Live mode matches ``GET /game/livescores``: any current-slate fixture is
+    IN PLAY or HALF TIME. Each such league reuses Sync Match Data.
+    """
+    board = await gameday.live_scores()
+    if not board.live:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="current round is not in live mode",
+        )
+    live_codes: list[str] = []
+    seen: set[str] = set()
+    for match in board.matches:
+        if match.status not in _LIVE_MATCH_STATUSES:
+            continue
+        code = (match.league_code or "").strip().upper()
+        if not code or code in seen:
+            continue
+        seen.add(code)
+        live_codes.append(code)
+    if not live_codes:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="no live-mode leagues on the current slate",
+        )
+    results: list[MatchDataSyncResponse] = []
+    for code in live_codes:
+        results.append(
+            await _sync_league_match_data(
+                league_code=code,
+                match_service=match_service,
+                session=session,
+            )
+        )
+    return MatchDataFinishRoundResponse(live=True, leagues=results)
 
 
 @router.get("/getmatch", response_model=MatchResponse)

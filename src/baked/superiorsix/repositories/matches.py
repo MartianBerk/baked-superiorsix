@@ -54,6 +54,8 @@ class MatchRepository(Protocol):
 
     async def list_by_league(self, league_id: int) -> list[Match]: ...
 
+    async def list_unfinished_for_league_code(self, league_code: str) -> list[Match]: ...
+
     async def min_match_date_for_league_code(self, league_code: str) -> date | None: ...
 
     async def list_finished_for_team_before(
@@ -167,6 +169,18 @@ class SqlAlchemyMatchRepository:
             _match_with_league_select()
             .where(MatchRecord.league_id == league_id)
             .order_by(MatchRecord.match_date)
+        )
+        return _rows_to_domain(result.all())
+
+    async def list_unfinished_for_league_code(self, league_code: str) -> list[Match]:
+        """Fixtures whose status is not FINISHED, kickoff ascending."""
+        result = await self._session.execute(
+            _match_with_league_select()
+            .where(
+                LeagueRecord.code == league_code,
+                MatchRecord.status != MatchStatus.FINISHED,
+            )
+            .order_by(MatchRecord.match_date, MatchRecord.id)
         )
         return _rows_to_domain(result.all())
 
