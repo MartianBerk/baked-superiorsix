@@ -207,6 +207,31 @@ class MatchService:
             away_score=away_score,
         )
 
+    async def finish_unfinished_match(
+        self,
+        match_id: int,
+        *,
+        home_score: int,
+        away_score: int,
+    ) -> Match:
+        """Admin Match Data: set scores and force ``FINISHED`` on an unfinished match.
+
+        Same write path as Matches admin override (``apply_score_update``), without
+        the kickoff+2h gate. Already-``FINISHED`` matches are rejected so this
+        path only finishes an unfinished fixture. Status stays forward-only.
+        """
+        if home_score < 0 or away_score < 0:
+            raise MatchOverrideError("Scores must be non-negative.")
+        match = await self.get(match_id)
+        if match.status == MatchStatus.FINISHED:
+            raise MatchOverrideError("Match is already FINISHED.")
+        return await self.apply_score_update(
+            match_id=match_id,
+            status=MatchStatus.FINISHED,
+            home_score=home_score,
+            away_score=away_score,
+        )
+
     async def list_in_range(self, *, start: datetime, end: datetime) -> list[Match]:
         """Fixtures with kickoff in ``[start, end)`` (UTC day bounds from the router)."""
         matches = await self._matches.list_between(start, end)
