@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import logging
 import sys
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
 from baked.superiorsix.core.config import Settings, get_settings
@@ -61,6 +62,33 @@ def _parse_iso_date(value: str) -> date:
 
 
 DEFAULT_MATCH_EXTRACTOR_DAYS_AHEAD = 7
+
+# Super Six match-extractor league codes (football-data PL/ELC; Goal API EL1/EL2).
+MATCH_DATA_LEAGUE_CODES: tuple[str, ...] = ("PL", "ELC", "EL1", "EL2")
+
+
+@dataclass(frozen=True, slots=True)
+class MatchExtractorRun:
+    """Outcome of one match-extractor invocation (CLI or admin sync)."""
+
+    exit_code: int
+    league_code: str
+    date_from: date | None
+    date_to: date | None
+    count: int
+    live: bool
+    error: str | None = None
+
+
+def match_data_sync_days_ahead(*, date_from: date, today_utc: date) -> int:
+    """CLI ``--days-ahead`` so inclusive ``date_to`` lands on ``today_utc``.
+
+    The match extractor sets ``date_to = date_from + days_ahead`` (UTC dates,
+    inclusive). When ``date_from`` is after today UTC, ``--days-ahead`` cannot
+    be negative, so the window is the ``--from`` day only (``days_ahead = 0``).
+    """
+    span = (today_utc - date_from).days
+    return span if span >= 0 else 0
 
 
 def resolve_match_extractor_date_range(
@@ -122,6 +150,81 @@ async def _run_league(settings: Settings) -> int:
     return 0
 
 
+async def run_match_extractor_on_session(
+    session,
+    settings: Settings,
+    *,
+    league_code: str,
+    date_from: date | None,
+    date_to: date | None,
+    days_ahead: int | None,
+    live: bool,
+) -> MatchExtractorRun:
+    """Same match-extractor path the CLI uses, on an existing DB session."""
+    ingest, leagues, _, _ = _build_services(session)
+    match_repo = SqlAlchemyMatchRepository(session)
+    if live:
+        today = datetime.now(UTC).date()
+        resolved_from = resolved_to = today
+        used_today_fallback = False
+    else:
+        earliest = await match_repo.min_match_date_for_league_code(league_code)
+        today = datetime.now(UTC).date()
+        try:
+            resolved_from, resolved_to, used_today_fallback = resolve_match_extractor_date_range(
+                date_from=date_from,
+                date_to=date_to,
+                days_ahead=days_ahead,
+                earliest_match_date=earliest,
+                today_utc=today,
+            )
+        except ValueError as exc:
+            logging.getLogger(__name__).error("%s", exc)
+            return MatchExtractorRun(
+                exit_code=2,
+                league_code=league_code,
+                date_from=date_from,
+                date_to=date_to,
+                count=0,
+                live=live,
+                error=str(exc),
+            )
+        if used_today_fallback:
+            logging.getLogger(__name__).warning(
+                "No actionable matches in DB for league %s; using today UTC %s as --from",
+                league_code,
+                today.isoformat(),
+            )
+    extractor = MatchExtractor(
+        ingest,
+        leagues,
+        league_code=league_code,
+        date_from=resolved_from,
+        date_to=resolved_to,
+        football_data_token=_secret(settings.football_data_api_token),
+        goal_api_key=_secret(settings.goal_api_key),
+        live=live,
+    )
+    pulled = await extractor.process()
+    await session.commit()
+    logging.getLogger(__name__).info(
+        "match extractor finished league=%s live=%s from=%s to=%s count=%s",
+        league_code,
+        live,
+        resolved_from.isoformat(),
+        resolved_to.isoformat(),
+        len(pulled),
+    )
+    return MatchExtractorRun(
+        exit_code=0,
+        league_code=league_code,
+        date_from=resolved_from,
+        date_to=resolved_to,
+        count=len(pulled),
+        live=live,
+    )
+
+
 async def _run_match(
     settings: Settings,
     *,
@@ -135,53 +238,16 @@ async def _run_match(
     await init_db(engine)
     session_factory = create_session_factory(engine)
     async with session_scope(session_factory) as session:
-        ingest, leagues, _, _ = _build_services(session)
-        match_repo = SqlAlchemyMatchRepository(session)
-        if live:
-            today = datetime.now(UTC).date()
-            resolved_from = resolved_to = today
-            used_today_fallback = False
-        else:
-            earliest = await match_repo.min_match_date_for_league_code(league_code)
-            today = datetime.now(UTC).date()
-            try:
-                resolved_from, resolved_to, used_today_fallback = resolve_match_extractor_date_range(
-                    date_from=date_from,
-                    date_to=date_to,
-                    days_ahead=days_ahead,
-                    earliest_match_date=earliest,
-                    today_utc=today,
-                )
-            except ValueError as exc:
-                logging.getLogger(__name__).error("%s", exc)
-                return 2
-            if used_today_fallback:
-                logging.getLogger(__name__).warning(
-                    "No actionable matches in DB for league %s; using today UTC %s as --from",
-                    league_code,
-                    today.isoformat(),
-                )
-        extractor = MatchExtractor(
-            ingest,
-            leagues,
+        result = await run_match_extractor_on_session(
+            session,
+            settings,
             league_code=league_code,
-            date_from=resolved_from,
-            date_to=resolved_to,
-            football_data_token=_secret(settings.football_data_api_token),
-            goal_api_key=_secret(settings.goal_api_key),
+            date_from=date_from,
+            date_to=date_to,
+            days_ahead=days_ahead,
             live=live,
         )
-        pulled = await extractor.process()
-        await session.commit()
-    logging.getLogger(__name__).info(
-        "match extractor finished league=%s live=%s from=%s to=%s count=%s",
-        league_code,
-        live,
-        resolved_from.isoformat(),
-        resolved_to.isoformat(),
-        len(pulled),
-    )
-    return 0
+    return result.exit_code
 
 
 async def _run_tournament_catalog(
