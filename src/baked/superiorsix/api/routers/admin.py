@@ -4,7 +4,7 @@ Match-day / round / roster ops require superiorsix ``admin``.
 Roster display resolves via baked-user by auth ``sub`` (no local permissions model).
 """
 
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -965,12 +965,6 @@ async def list_matches(
 _LIVE_MATCH_STATUSES = frozenset({MatchStatus.IN_PLAY, MatchStatus.HALF_TIME})
 
 
-def _utc_date(value: datetime) -> date:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC).date()
-    return value.astimezone(UTC).date()
-
-
 async def _sync_league_match_data(
     *,
     league_code: str,
@@ -979,10 +973,11 @@ async def _sync_league_match_data(
 ) -> MatchDataSyncResponse:
     """Run the normal (non-live) match extractor for one league.
 
-    ``--from`` is the UTC date of the earliest unfinished fixture in that league.
-    ``--days-ahead`` is the inclusive span from that date through today UTC
-    (0 when the min date is after today). Always ``live=False`` so provider
-    date-range feeds can move status to FINISHED.
+    ``--from`` is the same auto date the CLI uses: earliest kickoff among
+    fixtures that are not FINISHED and not POSTPONED. ``--days-ahead`` is the
+    inclusive span from that date through today UTC (0 when the min date is
+    after today). Always ``live=False`` so provider date-range feeds can move
+    status to FINISHED.
     """
     code = league_code.strip().upper()
     if code not in MATCH_DATA_LEAGUE_CODES:
@@ -990,13 +985,12 @@ async def _sync_league_match_data(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"unsupported league {league_code!r}",
         )
-    unfinished = await match_service.list_unfinished_for_league_code(code)
-    if not unfinished:
+    date_from = await match_service.min_match_date_for_league_code(code)
+    if date_from is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"no unfinished matches for league {code}",
+            detail=f"no actionable matches for league {code}",
         )
-    date_from = min(_utc_date(match.match_date) for match in unfinished)
     today_utc = datetime.now(UTC).date()
     days_ahead = match_data_sync_days_ahead(date_from=date_from, today_utc=today_utc)
     try:
@@ -1046,7 +1040,8 @@ async def list_match_data(
     leagues: list[MatchDataLeagueResponse] = []
     for code in MATCH_DATA_LEAGUE_CODES:
         matches = await match_service.list_unfinished_for_league_code(code)
-        min_date = None if not matches else min(_utc_date(match.match_date) for match in matches)
+        # Collapsed date / Sync window matches CLI auto --from (skips POSTPONED).
+        min_date = await match_service.min_match_date_for_league_code(code)
         leagues.append(
             MatchDataLeagueResponse(
                 code=code,
