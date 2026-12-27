@@ -1115,6 +1115,35 @@ async def finish_round_match_data(
     return MatchDataFinishRoundResponse(live=True, leagues=results)
 
 
+@router.post("/matchdata/matches/{match_id}/finish", response_model=MatchResponse)
+async def finish_match_data_match(
+    _: RequireAdmin,
+    match_id: int,
+    payload: AdminSetMatchResultRequest,
+    match_service: Annotated[MatchService, Depends(get_match_service)],
+    team_xref: Annotated[TeamXrefService, Depends(get_team_xref_service)],
+) -> MatchResponse:
+    """Admin Match Data: finish one unfinished fixture with supplied scores.
+
+    Reuses the same score write as ``POST /admin/matches/{id}/result``, but
+    that Matches-admin override is gated to kickoff+2h. Match Data lists
+    unfinished fixtures that may still be inside that window, so this path
+    does not apply the 2h restriction. Already FINISHED → 400.
+    """
+    try:
+        match = await match_service.finish_unfinished_match(
+            match_id,
+            home_score=payload.home_score,
+            away_score=payload.away_score,
+        )
+    except MatchNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except MatchOverrideError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    display = await load_display(team_xref)
+    return MatchResponse.from_domain(match, display_team=display)
+
+
 @router.get("/getmatch", response_model=MatchResponse)
 async def get_match(
     _: RequireAdmin,
