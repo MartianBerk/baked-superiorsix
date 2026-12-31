@@ -52,6 +52,7 @@ async def get_balance(
         paid=row.paid,
         first_kickoff=row.first_kickoff,
         owe_notice=row.owe_notice,
+        rolled_over=row.rolled_over,
     )
 
 
