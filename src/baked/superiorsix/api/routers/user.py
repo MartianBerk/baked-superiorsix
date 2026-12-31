@@ -42,12 +42,13 @@ async def get_balance(
     principal: RequireActivePlayer,
     balances: Annotated[BalanceService, Depends(get_balance_service)],
 ) -> PlayerOwnBalanceResponse:
-    """Current-round buy-in owed / paid for the logged-in rostered player."""
+    """Buy-in still owed for the logged-in rostered player, including unpaid weeks."""
     row = await balances.for_player(auth_id=principal.auth_id)
     return PlayerOwnBalanceResponse(
         round_id=row.round_id,
         buy_in_pence=row.buy_in_pence,
         owed_pence=row.owed_pence,
+        bank_pence=row.bank_pence,
         paid=row.paid,
         first_kickoff=row.first_kickoff,
         owe_notice=row.owe_notice,

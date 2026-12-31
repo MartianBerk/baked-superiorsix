@@ -1189,6 +1189,7 @@ class PlayerBalanceResponse(BaseModel):
     email: str | None = None
     paid: bool
     owed_pence: int
+    bank_pence: int = 0
     buy_in_pence: int
 
 
@@ -1201,15 +1202,16 @@ class RoundBalancesResponse(BaseModel):
 
 class SetBalancePaidRequest(BaseModel):
     auth_id: UUID
-    paid: bool
+    amount_pence: int = Field(gt=0)
 
 
 class PlayerOwnBalanceResponse(BaseModel):
-    """Logged-in player's current-round buy-in state for the pot banner."""
+    """Logged-in player's buy-in state for the pot banner."""
 
     round_id: int | None = None
     buy_in_pence: int = 0
     owed_pence: int = 0
+    bank_pence: int = 0
     paid: bool = False
     first_kickoff: datetime | None = None
     owe_notice: bool = False

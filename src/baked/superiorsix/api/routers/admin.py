@@ -400,6 +400,7 @@ def _balance_response(row: PlayerBalance) -> PlayerBalanceResponse:
         email=row.email,
         paid=row.paid,
         owed_pence=row.owed_pence,
+        bank_pence=row.bank_pence,
         buy_in_pence=row.buy_in_pence,
     )
 
@@ -410,7 +411,7 @@ async def list_balances(
     token: Annotated[str, Depends(get_bearer_token)],
     balances: Annotated[BalanceService, Depends(get_balance_service)],
 ) -> RoundBalancesResponse:
-    """Roster buy-in owed / paid for the open Super Six round."""
+    """Roster buy-in owed, bank, and paid across unpaid weeks and rounds."""
     try:
         payload = await balances.list_for_admin(token)
     except RosterError as exc:
@@ -430,9 +431,13 @@ async def set_balance_paid(
     payload: SetBalancePaidRequest,
     balances: Annotated[BalanceService, Depends(get_balance_service)],
 ) -> PlayerBalanceResponse:
-    """Mark a rostered player paid or unpaid for the current round buy-in."""
+    """Record a buy-in payment. Remainder stays owed; excess is banked."""
     try:
-        row = await balances.set_paid(token, auth_id=payload.auth_id, paid=payload.paid)
+        row = await balances.record_payment(
+            token,
+            auth_id=payload.auth_id,
+            amount_pence=payload.amount_pence,
+        )
     except BalanceError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except RosterError as exc:
