@@ -1217,3 +1217,4 @@ class PlayerOwnBalanceResponse(BaseModel):
     paid: bool = False
     first_kickoff: datetime | None = None
     owe_notice: bool = False
+    rolled_over: bool = False

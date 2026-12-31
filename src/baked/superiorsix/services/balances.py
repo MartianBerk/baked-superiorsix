@@ -17,12 +17,44 @@ OWE_NOTICE_WINDOW = timedelta(hours=24)
 
 
 def owe_notice_open(*, first_kickoff: datetime | None, now: datetime) -> bool:
-    """True in the 24 hours before the slate's first kickoff (stops at kickoff)."""
+    """True from 24 hours before the slate's first kickoff, including after kickoff."""
     if first_kickoff is None:
         return False
     kickoff = _as_utc(first_kickoff)
     clock = _as_utc(now)
-    return kickoff - OWE_NOTICE_WINDOW <= clock < kickoff
+    return clock >= kickoff - OWE_NOTICE_WINDOW
+
+
+def rolled_over_debt(
+    charges: list[BalanceCharge],
+    *,
+    round_id: int | None,
+    current_slot: int | None,
+) -> bool:
+    """True when unpaid debt includes any week before the current subround."""
+    for charge in charges:
+        if charge.unpaid_pence <= 0:
+            continue
+        if round_id is None or charge.round_id != round_id:
+            return True
+        if current_slot is None or charge.slot != current_slot:
+            return True
+    return False
+
+
+def player_owe_notice(
+    *,
+    owed_pence: int,
+    rolled_over: bool,
+    first_kickoff: datetime | None,
+    now: datetime,
+) -> bool:
+    """Rolled-over debt always notices; current-week-only debt from 24h before kickoff onward."""
+    if owed_pence <= 0:
+        return False
+    if rolled_over:
+        return True
+    return owe_notice_open(first_kickoff=first_kickoff, now=now)
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -63,6 +95,7 @@ class PlayerOwnBalance:
     paid: bool
     first_kickoff: datetime | None
     owe_notice: bool
+    rolled_over: bool
 
 
 class BalanceService:
@@ -137,15 +170,27 @@ class BalanceService:
         round_ = await self._rounds.current_or_none()
         owed, bank = await self._totals(auth_id)
         first_kickoff = await self._first_kickoff()
-        notice = owed > 0 and owe_notice_open(first_kickoff=first_kickoff, now=clock)
+        round_id = None if round_ is None else round_.id
+        rolled_over = rolled_over_debt(
+            await self._balances.list_charges(auth_id),
+            round_id=round_id,
+            current_slot=await self._current_week_slot(round_),
+        )
+        notice = player_owe_notice(
+            owed_pence=owed,
+            rolled_over=rolled_over,
+            first_kickoff=first_kickoff,
+            now=clock,
+        )
         return PlayerOwnBalance(
-            round_id=None if round_ is None else round_.id,
+            round_id=round_id,
             buy_in_pence=0 if round_ is None else round_.buy_in_pence,
             owed_pence=owed,
             bank_pence=bank,
             paid=owed == 0,
             first_kickoff=first_kickoff,
             owe_notice=notice,
+            rolled_over=rolled_over,
         )
 
     async def _ensure_charges(self, auth_ids: list[UUID]) -> None:
@@ -266,6 +311,15 @@ class BalanceService:
         if latest is None:
             return None
         return latest.min_kickoff
+
+    async def _current_week_slot(self, round_: Round | None) -> int | None:
+        """Slot 1 until the first slate exists; otherwise the latest slate sequence."""
+        if round_ is None or round_.id is None:
+            return None
+        latest = await self._subrounds.latest_for_current_round()
+        if latest is None:
+            return 1
+        return latest.subround.sequence
 
 
 def _sort_name(row: PlayerBalance) -> str:
