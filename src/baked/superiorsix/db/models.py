@@ -67,6 +67,25 @@ class RoundWinnerRecord(Base):
     auth_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
 
 
+class RoundBalanceRecord(Base):
+    """Per-player paid flag for an open Super Six round buy-in.
+
+    Missing row = unpaid (owes the round buy-in). Admin marks paid / unpaid.
+    """
+
+    __tablename__ = "round_balances"
+
+    round_id: Mapped[int] = mapped_column(ForeignKey("rounds.id"), primary_key=True)
+    auth_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    paid: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utc_now,
+        onupdate=_utc_now,
+    )
+
+
 class SubroundRecord(Base):
     """Admin match-submission slate under a parent ``rounds`` row."""
 

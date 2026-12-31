@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from baked.superiorsix.api.deps import (
     RequireActivePlayer,
     get_auth_admin,
+    get_balance_service,
     get_bearer_token,
     get_prediction_service,
     get_user_profiles,
@@ -16,6 +17,7 @@ from baked.superiorsix.api.schemas import (
     AcceptInviteResponse,
     AddPredictionRequest,
     GetPredictionResponse,
+    PlayerOwnBalanceResponse,
     PlayerResponse,
     PredictionResponse,
     UpdateDetailsRequest,
@@ -29,9 +31,27 @@ from baked.superiorsix.domain.exceptions import (
     PredictionError,
     RosterError,
 )
+from baked.superiorsix.services.balances import BalanceService
 from baked.superiorsix.services.predictions import PredictionService
 
 router = APIRouter(prefix="/user", tags=["user"])
+
+
+@router.get("/getbalance", response_model=PlayerOwnBalanceResponse)
+async def get_balance(
+    principal: RequireActivePlayer,
+    balances: Annotated[BalanceService, Depends(get_balance_service)],
+) -> PlayerOwnBalanceResponse:
+    """Current-round buy-in owed / paid for the logged-in rostered player."""
+    row = await balances.for_player(auth_id=principal.auth_id)
+    return PlayerOwnBalanceResponse(
+        round_id=row.round_id,
+        buy_in_pence=row.buy_in_pence,
+        owed_pence=row.owed_pence,
+        paid=row.paid,
+        first_kickoff=row.first_kickoff,
+        owe_notice=row.owe_notice,
+    )
 
 
 @router.get("/getprediction", response_model=GetPredictionResponse)

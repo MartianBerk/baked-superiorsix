@@ -16,6 +16,7 @@ from baked.superiorsix.api.deps import (
     RequireAdmin,
     get_auth_admin,
     get_autopick_service,
+    get_balance_service,
     get_bearer_token,
     get_db_session,
     get_euros_service,
@@ -68,12 +69,15 @@ from baked.superiorsix.api.schemas import (
     MatchResponse,
     OpenEurosTournamentRequest,
     OpenRoundRequest,
+    PlayerBalanceResponse,
     PlayerResponse,
     PlayerRolesResponse,
     PlayersResponse,
     PredictionResponse,
+    RoundBalancesResponse,
     RoundResponse,
     SelectMatchRequest,
+    SetBalancePaidRequest,
     SubroundResponse,
     SubroundsResponse,
     TeamXrefMapping,
@@ -88,6 +92,7 @@ from baked.superiorsix.clients.user_profiles import UserProfileGateway
 from baked.superiorsix.core.config import get_settings
 from baked.superiorsix.domain.exceptions import (
     AuthAdminError,
+    BalanceError,
     EurosTournamentError,
     EurosTournamentNotFoundError,
     LeagueNotFoundError,
@@ -110,6 +115,7 @@ from baked.superiorsix.process.extractors.cli import (
     run_match_extractor_on_session,
 )
 from baked.superiorsix.services.autopick import AutopickService
+from baked.superiorsix.services.balances import BalanceService, PlayerBalance
 from baked.superiorsix.services.euros import EurosService
 from baked.superiorsix.services.gameday import GamedayService
 from baked.superiorsix.services.leagues import LeagueService
@@ -383,6 +389,55 @@ async def list_players(
     return PlayersResponse(
         players=[PlayerResponse.from_roster(item.to_player_dict()) for item in roster]
     )
+
+
+def _balance_response(row: PlayerBalance) -> PlayerBalanceResponse:
+    return PlayerBalanceResponse(
+        auth_id=row.auth_id,
+        first_name=row.first_name,
+        last_name=row.last_name,
+        nickname=row.nickname,
+        email=row.email,
+        paid=row.paid,
+        owed_pence=row.owed_pence,
+        buy_in_pence=row.buy_in_pence,
+    )
+
+
+@router.get("/listbalances", response_model=RoundBalancesResponse)
+async def list_balances(
+    _: RequireAdmin,
+    token: Annotated[str, Depends(get_bearer_token)],
+    balances: Annotated[BalanceService, Depends(get_balance_service)],
+) -> RoundBalancesResponse:
+    """Roster buy-in owed / paid for the open Super Six round."""
+    try:
+        payload = await balances.list_for_admin(token)
+    except RosterError as exc:
+        raise _roster_http_error(exc) from exc
+    return RoundBalancesResponse(
+        round_id=payload.round_id,
+        buy_in_pence=payload.buy_in_pence,
+        first_kickoff=payload.first_kickoff,
+        balances=[_balance_response(row) for row in payload.balances],
+    )
+
+
+@router.post("/setbalancepaid", response_model=PlayerBalanceResponse)
+async def set_balance_paid(
+    _: RequireAdmin,
+    token: Annotated[str, Depends(get_bearer_token)],
+    payload: SetBalancePaidRequest,
+    balances: Annotated[BalanceService, Depends(get_balance_service)],
+) -> PlayerBalanceResponse:
+    """Mark a rostered player paid or unpaid for the current round buy-in."""
+    try:
+        row = await balances.set_paid(token, auth_id=payload.auth_id, paid=payload.paid)
+    except BalanceError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except RosterError as exc:
+        raise _roster_http_error(exc) from exc
+    return _balance_response(row)
 
 
 @router.get("/listrounds")
