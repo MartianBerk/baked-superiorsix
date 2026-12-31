@@ -1179,3 +1179,41 @@ class TeamXrefMapResponse(BaseModel):
     """
 
     teams: dict[str, str] = Field(default_factory=dict)
+
+
+class PlayerBalanceResponse(BaseModel):
+    auth_id: UUID
+    first_name: str
+    last_name: str
+    nickname: str | None = None
+    email: str | None = None
+    paid: bool
+    owed_pence: int
+    round_owed_pence: int = 0
+    bank_pence: int = 0
+    buy_in_pence: int
+
+
+class RoundBalancesResponse(BaseModel):
+    round_id: int | None = None
+    buy_in_pence: int = 0
+    first_kickoff: datetime | None = None
+    settled: bool = True
+    balances: list[PlayerBalanceResponse]
+
+
+class SetBalancePaidRequest(BaseModel):
+    auth_id: UUID
+    amount_pence: int = Field(gt=0)
+
+
+class PlayerOwnBalanceResponse(BaseModel):
+    """Logged-in player's buy-in state for the pot banner."""
+
+    round_id: int | None = None
+    buy_in_pence: int = 0
+    owed_pence: int = 0
+    bank_pence: int = 0
+    paid: bool = False
+    first_kickoff: datetime | None = None
+    owe_notice: bool = False

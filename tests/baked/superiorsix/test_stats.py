@@ -74,6 +74,22 @@ def _admin_headers() -> dict[str, str]:
     return auth_header(token)
 
 
+def _settle_round_balances(client: TestClient, admin: dict[str, str]) -> None:
+    """Pay each rostered player's debt for the open round so endround can proceed."""
+    listed = client.get("/admin/listbalances", headers=admin)
+    assert listed.status_code == 200, listed.text
+    for row in listed.json()["balances"]:
+        owed = int(row["round_owed_pence"])
+        if owed <= 0:
+            continue
+        paid = client.post(
+            "/admin/setbalancepaid",
+            headers=admin,
+            json={"auth_id": row["auth_id"], "amount_pence": owed},
+        )
+        assert paid.status_code == 200, paid.text
+
+
 def test_aggregate_and_winners_empty_without_data(client: TestClient) -> None:
     aggregate = client.get("/stats/aggregate")
     assert aggregate.status_code == 200, aggregate.text
@@ -198,6 +214,7 @@ def test_stats_previous_round_rates_and_full_winners_archive(
     assert len(current_by[str(ada_id)]["scores"]) == 2
     assert current_by[str(bob_id)]["success_rate"] == 0.0
 
+    _settle_round_balances(client, admin)
     ended = client.post(
         "/admin/endround",
         headers=admin,
@@ -299,6 +316,7 @@ def test_stats_previous_round_rates_and_full_winners_archive(
             away_score=0,
         )
     )
+    _settle_round_balances(client, admin)
     ended2 = client.post(
         "/admin/endround",
         headers=admin,
@@ -414,6 +432,7 @@ def test_winners_uses_active_roster_not_predictors(
             away_score=0,
         )
     )
+    _settle_round_balances(client, admin)
     ended = client.post(
         "/admin/endround",
         headers=admin,

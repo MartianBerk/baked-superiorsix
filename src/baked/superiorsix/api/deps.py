@@ -10,6 +10,7 @@ from baked.superiorsix.clients.auth_admin import AuthAdminGateway
 from baked.superiorsix.clients.user_profiles import UserProfileGateway
 from baked.superiorsix.core.config import Settings, get_settings
 from baked.superiorsix.domain.exceptions import RosterNotFoundError
+from baked.superiorsix.repositories.balances import SqlAlchemyBalanceRepository
 from baked.superiorsix.repositories.euros import (
     SqlAlchemyEurosMatchRepository,
     SqlAlchemyEurosPredictionRepository,
@@ -27,6 +28,7 @@ from baked.superiorsix.repositories.worldcup_predictions import (
 )
 from baked.superiorsix.repositories.worldcup_settings import SqlAlchemyWorldcupSettingsRepository
 from baked.superiorsix.services.autopick import AutopickService
+from baked.superiorsix.services.balances import BalanceService
 from baked.superiorsix.services.euros import EurosService
 from baked.superiorsix.services.gameday import GamedayService
 from baked.superiorsix.services.leagues import LeagueService
@@ -47,6 +49,7 @@ __all__ = [
     "RequireWorldcup",
     "get_auth_admin",
     "get_autopick_service",
+    "get_balance_service",
     "get_bearer_token",
     "get_current_principal",
     "get_db_session",
@@ -156,6 +159,20 @@ async def get_autopick_service(
         subrounds=subrounds,
         matches=matches,
         predictions=predictions,
+    )
+
+
+async def get_balance_service(
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    rounds: Annotated[RoundService, Depends(get_round_service)],
+    subrounds: Annotated[SubroundService, Depends(get_subround_service)],
+    profiles: Annotated[UserProfileGateway, Depends(get_user_profiles)],
+) -> BalanceService:
+    return BalanceService(
+        SqlAlchemyBalanceRepository(session),
+        rounds,
+        subrounds,
+        profiles,
     )
 
 

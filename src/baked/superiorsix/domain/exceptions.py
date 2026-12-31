@@ -26,6 +26,10 @@ class RoundError(SuperiorSixError):
     """Raised when opening or closing a round fails."""
 
 
+class BalanceError(SuperiorSixError):
+    """Raised when a round buy-in balance cannot be updated."""
+
+
 class SubroundNotFoundError(SuperiorSixError):
     """Raised when a prediction subround cannot be found."""
 

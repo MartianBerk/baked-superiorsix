@@ -67,6 +67,67 @@ class RoundWinnerRecord(Base):
     auth_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
 
 
+class BalanceChargeRecord(Base):
+    """One buy-in charge for a player on a parent-round slot.
+
+    Slot 1 is the parent-round charge (also the first weekly slate). Later
+    slots are further weekly slates. ``covered_pence`` is bank plus payments
+    applied to this charge. Unpaid remainder is ``amount_pence - covered_pence``.
+    """
+
+    __tablename__ = "balance_charges"
+    __table_args__ = (
+        UniqueConstraint(
+            "round_id",
+            "slot",
+            "auth_id",
+            name="uq_balance_charges_round_slot_player",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    round_id: Mapped[int] = mapped_column(ForeignKey("rounds.id"), index=True)
+    slot: Mapped[int] = mapped_column(Integer)
+    auth_id: Mapped[UUID] = mapped_column(Uuid, index=True)
+    amount_pence: Mapped[int] = mapped_column(Integer)
+    covered_pence: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utc_now,
+    )
+
+
+class BalancePaymentRecord(Base):
+    """Admin-recorded payment. Applied to unpaid charges, then to the bank."""
+
+    __tablename__ = "balance_payments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    auth_id: Mapped[UUID] = mapped_column(Uuid, index=True)
+    amount_pence: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utc_now,
+    )
+
+
+class PlayerBankRecord(Base):
+    """Overpayment held for a player and applied to later charges."""
+
+    __tablename__ = "player_banks"
+
+    auth_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    bank_pence: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utc_now,
+        onupdate=_utc_now,
+    )
+
+
 class SubroundRecord(Base):
     """Admin match-submission slate under a parent ``rounds`` row."""
 
