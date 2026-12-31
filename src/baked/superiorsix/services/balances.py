@@ -40,6 +40,7 @@ class PlayerBalance:
     email: str | None
     paid: bool
     owed_pence: int
+    round_owed_pence: int
     bank_pence: int
     buy_in_pence: int
 
@@ -49,6 +50,7 @@ class RoundBalances:
     round_id: int | None
     buy_in_pence: int
     first_kickoff: datetime | None
+    settled: bool
     balances: list[PlayerBalance]
 
 
@@ -82,14 +84,27 @@ class BalanceService:
         await self._ensure_charges([profile.auth_id for profile in roster])
         first_kickoff = await self._first_kickoff()
         buy_in = round_.buy_in_pence if round_ is not None else 0
-        rows = [await self._row_for(profile, buy_in_pence=buy_in) for profile in roster]
+        round_id = None if round_ is None else round_.id
+        rows = [
+            await self._row_for(profile, buy_in_pence=buy_in, round_id=round_id)
+            for profile in roster
+        ]
         rows.sort(key=lambda row: (_sort_name(row), str(row.auth_id)))
         return RoundBalances(
-            round_id=None if round_ is None else round_.id,
+            round_id=round_id,
             buy_in_pence=buy_in,
             first_kickoff=first_kickoff,
+            settled=all(row.round_owed_pence == 0 for row in rows),
             balances=rows,
         )
+
+    async def require_round_settled(self, bearer_token: str) -> None:
+        """Reject close / winner declaration while any rostered player still owes this round."""
+        payload = await self.list_for_admin(bearer_token)
+        if payload.round_id is None:
+            return
+        if not payload.settled:
+            raise BalanceError("The round cannot close until balances are settled.")
 
     async def record_payment(
         self,
@@ -108,7 +123,8 @@ class BalanceService:
         await self._apply_payment(auth_id, amount_pence)
         round_ = await self._rounds.current_or_none()
         buy_in = round_.buy_in_pence if round_ is not None else 0
-        return await self._row_for(profile, buy_in_pence=buy_in)
+        round_id = None if round_ is None else round_.id
+        return await self._row_for(profile, buy_in_pence=buy_in, round_id=round_id)
 
     async def for_player(
         self,
@@ -215,7 +231,22 @@ class BalanceService:
         bank = await self._balances.bank_pence(auth_id)
         return owed, bank
 
-    async def _row_for(self, profile: RosterProfile, *, buy_in_pence: int) -> PlayerBalance:
+    async def _round_owed(self, auth_id: UUID, round_id: int | None) -> int:
+        if round_id is None:
+            return 0
+        return sum(
+            charge.unpaid_pence
+            for charge in await self._balances.list_charges(auth_id)
+            if charge.round_id == round_id
+        )
+
+    async def _row_for(
+        self,
+        profile: RosterProfile,
+        *,
+        buy_in_pence: int,
+        round_id: int | None,
+    ) -> PlayerBalance:
         owed, bank = await self._totals(profile.auth_id)
         return PlayerBalance(
             auth_id=profile.auth_id,
@@ -225,6 +256,7 @@ class BalanceService:
             email=profile.email,
             paid=owed == 0,
             owed_pence=owed,
+            round_owed_pence=await self._round_owed(profile.auth_id, round_id),
             bank_pence=bank,
             buy_in_pence=buy_in_pence,
         )

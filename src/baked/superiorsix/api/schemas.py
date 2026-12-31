@@ -1189,6 +1189,7 @@ class PlayerBalanceResponse(BaseModel):
     email: str | None = None
     paid: bool
     owed_pence: int
+    round_owed_pence: int = 0
     bank_pence: int = 0
     buy_in_pence: int
 
@@ -1197,6 +1198,7 @@ class RoundBalancesResponse(BaseModel):
     round_id: int | None = None
     buy_in_pence: int = 0
     first_kickoff: datetime | None = None
+    settled: bool = True
     balances: list[PlayerBalanceResponse]
 
 

@@ -400,6 +400,7 @@ def _balance_response(row: PlayerBalance) -> PlayerBalanceResponse:
         email=row.email,
         paid=row.paid,
         owed_pence=row.owed_pence,
+        round_owed_pence=row.round_owed_pence,
         bank_pence=row.bank_pence,
         buy_in_pence=row.buy_in_pence,
     )
@@ -420,6 +421,7 @@ async def list_balances(
         round_id=payload.round_id,
         buy_in_pence=payload.buy_in_pence,
         first_kickoff=payload.first_kickoff,
+        settled=payload.settled,
         balances=[_balance_response(row) for row in payload.balances],
     )
 
@@ -938,7 +940,9 @@ async def add_round(
 @router.post("/endround", response_model=RoundResponse)
 async def end_round(
     _: RequireAdmin,
+    token: Annotated[str, Depends(get_bearer_token)],
     round_service: Annotated[RoundService, Depends(get_round_service)],
+    balances: Annotated[BalanceService, Depends(get_balance_service)],
     payload: EndRoundRequest,
     end_date: Annotated[str | None, Query(alias="endDate")] = None,
 ) -> RoundResponse:
@@ -946,6 +950,8 @@ async def end_round(
 
     Query ``endDate`` (``dd-mm-yyyy``) is required. Body ``winner_ids`` is a
     non-empty list of roster ``auth_id`` UUIDs (same identity as ``listplayers``).
+    Close and winner declaration are rejected while any rostered player still
+    owes this round.
     """
     if not end_date:
         raise HTTPException(
@@ -954,7 +960,12 @@ async def end_round(
         )
     day = parse_legacy_date(end_date, field_name="endDate")
     try:
+        await balances.require_round_settled(token)
         round_ = await round_service.end_current(day, payload.winner_ids)
+    except BalanceError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except RosterError as exc:
+        raise _roster_http_error(exc) from exc
     except RoundNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except RoundError as exc:
