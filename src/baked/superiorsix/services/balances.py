@@ -154,7 +154,7 @@ class BalanceService:
             raise BalanceError("Player is not on the active roster.")
         await self._ensure_charges([auth_id])
         if amount_pence < 0:
-            await self._deduct_bank(auth_id, -amount_pence)
+            await self._deduct(auth_id, -amount_pence)
         else:
             await self._apply_payment(auth_id, amount_pence)
         round_ = await self._rounds.current_or_none()
@@ -257,12 +257,34 @@ class BalanceService:
             await self._balances.save_charge(charge)
         await self._balances.set_bank(auth_id=auth_id, bank_pence=bank)
 
-    async def _deduct_bank(self, auth_id: UUID, amount_pence: int) -> None:
-        """Remove credit from the bank. The bank never goes below zero."""
+    async def _deduct(self, auth_id: UUID, amount_pence: int) -> None:
+        """Reverse credit: take from the bank, then uncover paid charges.
+
+        The bank stays at or above zero. Any remainder after the bank is
+        removed from covered charges, newest first, so the player can owe again.
+        """
+        remaining = amount_pence
         bank = await self._balances.bank_pence(auth_id)
-        if amount_pence > bank:
-            raise BalanceError("Deduction cannot exceed the player's bank.")
-        await self._balances.set_bank(auth_id=auth_id, bank_pence=bank - amount_pence)
+        if bank > 0:
+            take = min(bank, remaining)
+            await self._balances.set_bank(auth_id=auth_id, bank_pence=bank - take)
+            remaining -= take
+        if remaining <= 0:
+            return
+        charges = await self._balances.list_charges(auth_id)
+        for charge in reversed(charges):
+            if remaining <= 0:
+                break
+            covered = max(charge.covered_pence, 0)
+            if covered <= 0:
+                continue
+            take = min(covered, remaining)
+            charge.covered_pence -= take
+            remaining -= take
+            await self._balances.save_charge(charge)
+        applied = amount_pence - remaining
+        if applied > 0:
+            await self._balances.add_payment(auth_id=auth_id, amount_pence=-applied)
 
     async def _apply_payment(self, auth_id: UUID, amount_pence: int) -> None:
         remaining = amount_pence
