@@ -435,8 +435,9 @@ async def set_balance_paid(
 ) -> PlayerBalanceResponse:
     """Record a buy-in payment. Remainder stays owed; excess is banked.
 
-    A negative amount deducts that sum from the player's bank and cannot
-    take the bank below zero.
+    A negative amount deducts that sum. Credit comes off the bank first,
+    then off paid charges, so the player can go back into debt. The bank
+    itself stays at or above zero.
     """
     try:
         row = await balances.record_payment(
