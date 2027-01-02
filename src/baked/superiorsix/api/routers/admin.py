@@ -433,7 +433,11 @@ async def set_balance_paid(
     payload: SetBalancePaidRequest,
     balances: Annotated[BalanceService, Depends(get_balance_service)],
 ) -> PlayerBalanceResponse:
-    """Record a buy-in payment. Remainder stays owed; excess is banked."""
+    """Record a buy-in payment. Remainder stays owed; excess is banked.
+
+    A negative amount deducts that sum from the player's bank and cannot
+    take the bank below zero.
+    """
     try:
         row = await balances.record_payment(
             token,

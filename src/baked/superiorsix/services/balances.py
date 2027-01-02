@@ -146,14 +146,17 @@ class BalanceService:
         auth_id: UUID,
         amount_pence: int,
     ) -> PlayerBalance:
-        if amount_pence <= 0:
-            raise BalanceError("Payment amount must be greater than zero.")
+        if amount_pence == 0:
+            raise BalanceError("Payment amount must not be zero.")
         roster = await self._profiles.list_profiles(bearer_token, active=True)
         profile = next((item for item in roster if item.auth_id == auth_id), None)
         if profile is None:
             raise BalanceError("Player is not on the active roster.")
         await self._ensure_charges([auth_id])
-        await self._apply_payment(auth_id, amount_pence)
+        if amount_pence < 0:
+            await self._deduct_bank(auth_id, -amount_pence)
+        else:
+            await self._apply_payment(auth_id, amount_pence)
         round_ = await self._rounds.current_or_none()
         buy_in = round_.buy_in_pence if round_ is not None else 0
         round_id = None if round_ is None else round_.id
@@ -253,6 +256,13 @@ class BalanceService:
             bank -= take
             await self._balances.save_charge(charge)
         await self._balances.set_bank(auth_id=auth_id, bank_pence=bank)
+
+    async def _deduct_bank(self, auth_id: UUID, amount_pence: int) -> None:
+        """Remove credit from the bank. The bank never goes below zero."""
+        bank = await self._balances.bank_pence(auth_id)
+        if amount_pence > bank:
+            raise BalanceError("Deduction cannot exceed the player's bank.")
+        await self._balances.set_bank(auth_id=auth_id, bank_pence=bank - amount_pence)
 
     async def _apply_payment(self, auth_id: UUID, amount_pence: int) -> None:
         remaining = amount_pence

@@ -1204,7 +1204,14 @@ class RoundBalancesResponse(BaseModel):
 
 class SetBalancePaidRequest(BaseModel):
     auth_id: UUID
-    amount_pence: int = Field(gt=0)
+    amount_pence: int
+
+    @field_validator("amount_pence")
+    @classmethod
+    def nonzero_amount(cls, value: int) -> int:
+        if value == 0:
+            raise ValueError("amount_pence must not be zero")
+        return value
 
 
 class PlayerOwnBalanceResponse(BaseModel):
